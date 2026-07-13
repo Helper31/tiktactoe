@@ -1,3 +1,4 @@
+import random
 import tkinter as tk
 from tkinter import messagebox
 
@@ -16,7 +17,18 @@ class TicTacToeApp:
         self.board = [EMPTY] * 9
         self.current_player = PLAYER_X
         self.game_over = False
-        self.mode = "bot"  # "bot" или "pvp"
+
+        # Режимы:
+        # "bot" — игрок против компьютера
+        # "pvp" — два игрока за одним компьютером
+        self.mode = "bot"
+
+        # Уровни сложности бота:
+        # "easy" — лёгкий, случайные ходы
+        # "normal" — средний, старается выиграть и блокировать игрока
+        # "hard" — сложный, использует алгоритм minimax
+        self.difficulty = "normal"
+
         self.score_x = 0
         self.score_o = 0
         self.score_draw = 0
@@ -82,6 +94,18 @@ class TicTacToeApp:
         )
         self.mode_button.grid(row=6, column=0, columnspan=3, sticky="we", padx=15, pady=(15, 5))
 
+        self.difficulty_button = tk.Button(
+            self.root,
+            text="Сложность: средняя",
+            font=("Arial", 12),
+            bg="#fbbc04",
+            fg="#000000",
+            activebackground="#fdd663",
+            relief="flat",
+            command=self.change_difficulty
+        )
+        self.difficulty_button.grid(row=7, column=0, columnspan=3, sticky="we", padx=15, pady=5)
+
         self.new_game_button = tk.Button(
             self.root,
             text="Новая игра",
@@ -92,7 +116,7 @@ class TicTacToeApp:
             relief="flat",
             command=self.new_game
         )
-        self.new_game_button.grid(row=7, column=0, columnspan=3, sticky="we", padx=15, pady=5)
+        self.new_game_button.grid(row=8, column=0, columnspan=3, sticky="we", padx=15, pady=5)
 
         self.reset_score_button = tk.Button(
             self.root,
@@ -104,13 +128,18 @@ class TicTacToeApp:
             relief="flat",
             command=self.reset_score
         )
-        self.reset_score_button.grid(row=8, column=0, columnspan=3, sticky="we", padx=15, pady=(5, 15))
+        self.reset_score_button.grid(row=9, column=0, columnspan=3, sticky="we", padx=15, pady=(5, 15))
 
     def player_move(self, index):
         if self.game_over:
             return
 
         if self.board[index] != EMPTY:
+            return
+
+        # В режиме против бота игрок ходит только за X.
+        # За O ход делает компьютер.
+        if self.mode == "bot" and self.current_player == PLAYER_O:
             return
 
         self.make_move(index, self.current_player)
@@ -130,7 +159,7 @@ class TicTacToeApp:
         if self.game_over:
             return
 
-        index = self.get_best_bot_move()
+        index = self.get_bot_move()
         if index is not None:
             self.make_move(index, PLAYER_O)
 
@@ -153,18 +182,26 @@ class TicTacToeApp:
     def switch_player(self):
         self.current_player = PLAYER_O if self.current_player == PLAYER_X else PLAYER_X
 
-    def check_winner(self):
-        combinations = [
+    def get_winning_combinations(self):
+        return [
             (0, 1, 2), (3, 4, 5), (6, 7, 8),
             (0, 3, 6), (1, 4, 7), (2, 5, 8),
             (0, 4, 8), (2, 4, 6)
         ]
 
-        for a, b, c in combinations:
+    def check_winner(self):
+        for a, b, c in self.get_winning_combinations():
             if self.board[a] == self.board[b] == self.board[c] != EMPTY:
                 self.highlight_winner(a, b, c)
                 return self.board[a]
 
+        return None
+
+    def check_winner_for_board(self, board):
+        """Проверка победителя без изменения интерфейса."""
+        for a, b, c in self.get_winning_combinations():
+            if board[a] == board[b] == board[c] != EMPTY:
+                return board[a]
         return None
 
     def highlight_winner(self, a, b, c):
@@ -183,7 +220,10 @@ class TicTacToeApp:
         if winner == PLAYER_X:
             self.score_x += 1
             self.status_label.config(text="Победил X!")
-            messagebox.showinfo("Игра окончена", "Победил игрок X!")
+            if self.mode == "bot":
+                messagebox.showinfo("Игра окончена", "Вы победили!")
+            else:
+                messagebox.showinfo("Игра окончена", "Победил игрок X!")
         elif winner == PLAYER_O:
             self.score_o += 1
             if self.mode == "bot":
@@ -199,67 +239,153 @@ class TicTacToeApp:
 
         self.update_score()
 
-    def get_best_bot_move(self):
-        # 1. Если бот может выиграть — ходит туда
-        winning_move = self.find_winning_move(PLAYER_O)
+    # -------------------- ЛОГИКА БОТА --------------------
+
+    def get_bot_move(self):
+        if self.difficulty == "easy":
+            return self.get_easy_bot_move()
+        elif self.difficulty == "normal":
+            return self.get_normal_bot_move()
+        else:
+            return self.get_hard_bot_move()
+
+    def get_empty_cells(self, board=None):
+        if board is None:
+            board = self.board
+        return [index for index in range(9) if board[index] == EMPTY]
+
+    def get_easy_bot_move(self):
+        """Лёгкий бот: ходит случайно."""
+        empty_cells = self.get_empty_cells()
+        if not empty_cells:
+            return None
+        return random.choice(empty_cells)
+
+    def get_normal_bot_move(self):
+        """
+        Средний бот:
+        1. Если может выиграть — выигрывает.
+        2. Если игрок может выиграть — блокирует.
+        3. Берёт центр.
+        4. Берёт угол.
+        5. Иначе ходит в любую свободную клетку.
+        """
+        winning_move = self.find_winning_move(self.board, PLAYER_O)
         if winning_move is not None:
             return winning_move
 
-        # 2. Если игрок может выиграть — блокируем
-        blocking_move = self.find_winning_move(PLAYER_X)
+        blocking_move = self.find_winning_move(self.board, PLAYER_X)
         if blocking_move is not None:
             return blocking_move
 
-        # 3. Занимаем центр
         if self.board[4] == EMPTY:
             return 4
 
-        # 4. Занимаем угол
-        for index in [0, 2, 6, 8]:
-            if self.board[index] == EMPTY:
-                return index
+        empty_corners = [index for index in [0, 2, 6, 8] if self.board[index] == EMPTY]
+        if empty_corners:
+            return random.choice(empty_corners)
 
-        # 5. Ходим в любую свободную клетку
-        for index in range(9):
-            if self.board[index] == EMPTY:
-                return index
+        empty_cells = self.get_empty_cells()
+        if empty_cells:
+            return random.choice(empty_cells)
 
         return None
 
-    def find_winning_move(self, player):
+    def get_hard_bot_move(self):
+        """Сложный бот: использует minimax и играет почти идеально."""
+        best_score = -1000
+        best_moves = []
+
+        for move in self.get_empty_cells():
+            self.board[move] = PLAYER_O
+            score = self.minimax(self.board, is_maximizing=False, depth=0)
+            self.board[move] = EMPTY
+
+            if score > best_score:
+                best_score = score
+                best_moves = [move]
+            elif score == best_score:
+                best_moves.append(move)
+
+        if best_moves:
+            return random.choice(best_moves)
+        return None
+
+    def minimax(self, board, is_maximizing, depth):
+        winner = self.check_winner_for_board(board)
+
+        if winner == PLAYER_O:
+            return 10 - depth
+        if winner == PLAYER_X:
+            return depth - 10
+        if EMPTY not in board:
+            return 0
+
+        if is_maximizing:
+            best_score = -1000
+            for move in self.get_empty_cells(board):
+                board[move] = PLAYER_O
+                score = self.minimax(board, False, depth + 1)
+                board[move] = EMPTY
+                best_score = max(best_score, score)
+            return best_score
+        else:
+            best_score = 1000
+            for move in self.get_empty_cells(board):
+                board[move] = PLAYER_X
+                score = self.minimax(board, True, depth + 1)
+                board[move] = EMPTY
+                best_score = min(best_score, score)
+            return best_score
+
+    def find_winning_move(self, board, player):
         for index in range(9):
-            if self.board[index] == EMPTY:
-                self.board[index] = player
-                winner = self.check_winner_for_bot()
-                self.board[index] = EMPTY
+            if board[index] == EMPTY:
+                board[index] = player
+                winner = self.check_winner_for_board(board)
+                board[index] = EMPTY
 
                 if winner == player:
                     return index
 
         return None
 
-    def check_winner_for_bot(self):
-        combinations = [
-            (0, 1, 2), (3, 4, 5), (6, 7, 8),
-            (0, 3, 6), (1, 4, 7), (2, 5, 8),
-            (0, 4, 8), (2, 4, 6)
-        ]
-
-        for a, b, c in combinations:
-            if self.board[a] == self.board[b] == self.board[c] != EMPTY:
-                return self.board[a]
-
-        return None
+    # -------------------- КНОПКИ И СТАТУС --------------------
 
     def toggle_mode(self):
         if self.mode == "bot":
             self.mode = "pvp"
             self.mode_button.config(text="Режим: 2 игрока")
+            self.difficulty_button.config(state="disabled", text="Сложность: недоступна")
         else:
             self.mode = "bot"
             self.mode_button.config(text="Режим: против бота")
+            self.difficulty_button.config(state="normal")
+            self.update_difficulty_button_text()
 
         self.new_game()
+
+    def change_difficulty(self):
+        if self.mode != "bot":
+            return
+
+        if self.difficulty == "easy":
+            self.difficulty = "normal"
+        elif self.difficulty == "normal":
+            self.difficulty = "hard"
+        else:
+            self.difficulty = "easy"
+
+        self.update_difficulty_button_text()
+        self.new_game()
+
+    def update_difficulty_button_text(self):
+        names = {
+            "easy": "лёгкая",
+            "normal": "средняя",
+            "hard": "сложная"
+        }
+        self.difficulty_button.config(text=f"Сложность: {names[self.difficulty]}")
 
     def new_game(self):
         self.board = [EMPTY] * 9
@@ -296,7 +422,15 @@ class TicTacToeApp:
 
     def update_score(self):
         if self.mode == "bot":
-            text = f"Счёт: вы X — {self.score_x} | бот O — {self.score_o} | ничьи — {self.score_draw}"
+            difficulty_names = {
+                "easy": "лёгкая",
+                "normal": "средняя",
+                "hard": "сложная"
+            }
+            text = (
+                f"Счёт: вы X — {self.score_x} | бот O — {self.score_o} | "
+                f"ничьи — {self.score_draw} | {difficulty_names[self.difficulty]}"
+            )
         else:
             text = f"Счёт: X — {self.score_x} | O — {self.score_o} | ничьи — {self.score_draw}"
 
@@ -305,7 +439,7 @@ class TicTacToeApp:
 
 def main():
     root = tk.Tk()
-    app = TicTacToeApp(root)
+    TicTacToeApp(root)
     root.mainloop()
 
 
